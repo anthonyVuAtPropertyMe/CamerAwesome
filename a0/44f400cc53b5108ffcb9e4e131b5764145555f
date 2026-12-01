@@ -1,0 +1,23 @@
+CHANGELOG.md
+  s_e3664b89678aff::t_074060f0531d8b 8
+android/src/main/kotlin/com/apparence/camerawesome/cameraX/CameraXState.kt
+  s_e3664b89678aff::t_f34ebf02bad42d 6,320-331,333-334,336-337,341-371
+README.md
+  s_e3664b89678aff::t_63609ffa81f01c 478-483
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a044f400cc53b5108ffcb9e4e131b5764145555f",
+  "prompts": {},
+  "sessions": {
+    "s_e3664b89678aff": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f12bb5bf-1289-4ed2-b3fc-a96d41b0464f",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": null
+    }
+  }
+}
