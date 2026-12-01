@@ -3,6 +3,7 @@ package com.apparence.camerawesome.cameraX
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.hardware.camera2.CameraCharacteristics
+import android.os.Build
 import android.util.Log
 import android.util.Rational
 import android.util.Size
@@ -316,11 +317,56 @@ data class CameraXState(
         }
         val ultraWide = cameras.filter { it.intrinsicZoomRatio < 0.9f }.minByOrNull { it.intrinsicZoomRatio }
         val telephoto = cameras.filter { it.intrinsicZoomRatio > 1.1f }.minByOrNull { it.intrinsicZoomRatio }
-        return listOfNotNull(
-            ultraWide?.let { device(it, PigeonSensorType.ULTRAWIDEANGLE) },
-            device(wide, PigeonSensorType.WIDEANGLE),
-            telephoto?.let { device(it, PigeonSensorType.TELEPHOTO) },
+        // Lenses a phone keeps inside its logical wide camera, for the types no camera of their own covers.
+        val inner = physicalLenses(wide)
+        val innerUltraWide = if (ultraWide == null) inner.filter { it.second < 0.9 }.minByOrNull { it.second } else null
+        val innerTelephoto = if (telephoto == null) inner.filter { it.second > 1.1 }.minByOrNull { it.second } else null
+        fun inside(lens: Pair<String, Double>, type: PigeonSensorType) = PigeonSensorTypeDevice(
+            sensorType = type,
+            name = "camera ${Camera2CameraInfo.from(wide).cameraId} (physical ${lens.first})",
+            iso = 0.0,
+            flashAvailable = wide.hasFlashUnit(),
+            uid = Camera2CameraInfo.from(wide).cameraId,
+            intrinsicZoomRatio = lens.second,
         )
+        return listOfNotNull(
+            ultraWide?.let { device(it, PigeonSensorType.ULTRAWIDEANGLE) }
+                ?: innerUltraWide?.let { inside(it, PigeonSensorType.ULTRAWIDEANGLE) },
+            device(wide, PigeonSensorType.WIDEANGLE),
+            telephoto?.let { device(it, PigeonSensorType.TELEPHOTO) }
+                ?: innerTelephoto?.let { inside(it, PigeonSensorType.TELEPHOTO) },
+        )
+    }
+
+    /**
+     * The lenses inside a logical multi-camera: each physical camera's id and its zoom ratio
+     * relative to the logical camera's own lens, from focal length over sensor width. A phone
+     * that keeps its ultra-wide or telephoto only inside the logical camera lists them here and
+     * nowhere else. Empty below Android 9, when the camera has no physical cameras, or when a
+     * lens's characteristics can't be read.
+     */
+    @SuppressLint("RestrictedApi", "UnsafeOptInUsageError")
+    private fun physicalLenses(info: CameraInfo): List<Pair<String, Double>> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return emptyList()
+        }
+        return try {
+            val camera2 = Camera2CameraInfo.from(info)
+            fun opticalWidth(c: CameraCharacteristics): Double? {
+                val focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
+                val width = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.width
+                return if (focal != null && width != null && width > 0f) (focal / width).toDouble() else null
+            }
+            val characteristics = camera2.cameraCharacteristicsMap
+            val reference = characteristics[camera2.cameraId]?.let { opticalWidth(it) } ?: return emptyList()
+            val physicalIds = characteristics[camera2.cameraId]?.physicalCameraIds ?: return emptyList()
+            physicalIds.mapNotNull { id ->
+                characteristics[id]?.let { opticalWidth(it) }?.let { id to it / reference }
+            }
+        } catch (e: Exception) {
+            Log.w(CamerawesomePlugin.TAG, "Could not read the physical cameras: ${e.message}")
+            emptyList()
+        }
     }
 
     /// Capture priority, JPEG quality and requested photo size for the photos taken from now on.

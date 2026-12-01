@@ -475,8 +475,12 @@ if (ultraWide != null) {
 On Android, a camera is listed for each camera ID CameraX exposes. The `uid` is
 the Camera2 camera id and `intrinsicZoomRatio` is the camera's zoom ratio
 relative to the default back camera (for example 0.6 for an ultra-wide). A phone
-that exposes its ultra-wide or telephoto only inside one logical camera lists
-that camera alone, and its lenses are reached through the zoom range instead.
+that keeps its ultra-wide or telephoto inside one logical camera (a Pixel 9a, for
+one) lists that lens as well, when no camera of its own covers that type. It
+carries the logical camera's `uid`, and its `intrinsicZoomRatio` is relative to
+that camera's own lens (about 0.55 for the 9a's ultra-wide). Lenses that share a
+`uid` are one camera, so there is nothing to switch to: reach them by zooming
+that camera, whose zoom range starts at the widest lens.
 Switching lenses keeps the flash mode and the aspect ratio, but zoom starts over
 on the new camera, so set it again after the switch.
 
