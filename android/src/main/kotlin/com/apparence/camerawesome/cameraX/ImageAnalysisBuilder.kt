@@ -2,7 +2,9 @@ package com.apparence.camerawesome.cameraX
 
 import android.annotation.SuppressLint
 import android.graphics.Rect
+import android.os.Build
 import android.util.Size
+import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -60,13 +62,19 @@ class ImageAnalysisBuilder private constructor(
         }
     }
 
-    @SuppressLint("RestrictedApi")
-    fun build(): ImageAnalysis {
+    @SuppressLint("RestrictedApi", "UnsafeOptInUsageError")
+    fun build(physicalId: String? = null): ImageAnalysis {
         val outputImageFormat = if (format == OutputImageFormat.RGBA_8888) ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888 else ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888
         countDownLatch.reset()
         val imageAnalysis = ImageAnalysis.Builder().setTargetResolution(Size(width, height))
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-            .setOutputImageFormat(outputImageFormat).build()
+            .setOutputImageFormat(outputImageFormat)
+            .apply {
+                if (physicalId != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    Camera2Interop.Extender(this).setPhysicalCameraId(physicalId)
+                }
+            }
+            .build()
         imageAnalysis.setAnalyzer(Dispatchers.IO.asExecutor()) { imageProxy ->
             if (previewStreamSink == null) {
                 return@setAnalyzer

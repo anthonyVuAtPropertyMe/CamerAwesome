@@ -11,6 +11,7 @@ import android.view.Surface
 import androidx.camera.camera2.internal.compat.CameraCharacteristicsCompat
 import androidx.camera.camera2.internal.compat.quirk.CamcorderProfileResolutionQuirk
 import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.core.*
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -197,15 +198,17 @@ data class CameraXState(
             val useCaseGroupBuilder = UseCaseGroup.Builder()
             // Handle single camera
             val cameraSelector = selectorFor(sensors.first())
+            val physicalId = sensors.first().deviceId?.let { CameraDeviceId.parse(it).physicalId }
             // Preview
             if (currentCaptureMode != CaptureModes.ANALYSIS_ONLY) {
                 previews!!.add(
                     if (aspectRatio != null) {
                         Preview.Builder()
                             .setResolutionSelector(resolutionSelector)
+                            .onPhysicalCamera(physicalId)
                             .build()
                     } else {
-                        Preview.Builder().build()
+                        Preview.Builder().onPhysicalCamera(physicalId).build()
                     }
                 )
 
@@ -226,11 +229,11 @@ data class CameraXState(
                                 else -> ImageCapture.FLASH_MODE_OFF
                             }
                         )
-                    }.build()
+                    }.onPhysicalCamera(physicalId).build()
                 useCaseGroupBuilder.addUseCase(imageCapture)
                 imageCaptures.add(imageCapture)
             } else if (currentCaptureMode == CaptureModes.VIDEO) {
-                val videoCapture = buildVideoCapture(videoOptions)
+                val videoCapture = buildVideoCapture(videoOptions, physicalId)
                 useCaseGroupBuilder.addUseCase(videoCapture)
                 videoCaptures[sensors.first()] = videoCapture
             }
@@ -248,7 +251,7 @@ data class CameraXState(
                         "Trying to bind too many use cases for this device (level $cameraLevel), ignoring image analysis"
                     )
                 } else {
-                    imageAnalysis = imageAnalysisBuilder!!.build()
+                    imageAnalysis = imageAnalysisBuilder!!.build(physicalId)
                     useCaseGroupBuilder.addUseCase(imageAnalysis!!)
 
                 }
@@ -269,6 +272,15 @@ data class CameraXState(
         }
     }
 
+    /** Streams this use case from [physicalId], a physical camera of the bound logical one. */
+    @SuppressLint("UnsafeOptInUsageError")
+    private fun <B : ExtendableBuilder<*>> B.onPhysicalCamera(physicalId: String?): B {
+        if (physicalId != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            Camera2Interop.Extender(this).setPhysicalCameraId(physicalId)
+        }
+        return this
+    }
+
     /**
      * The camera [sensor] asks for: the one whose Camera2 id is its deviceId when that camera exists
      * on the sensor's side, otherwise the camera of that side closest to a 1.0 intrinsic zoom ratio
@@ -279,7 +291,8 @@ data class CameraXState(
         val front = sensor.position == PigeonSensorPosition.FRONT
         val facing = if (front) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
         val cameras = cameraProvider.availableCameraInfos.filter { it.lensFacing == facing }
-        val camera = cameras.firstOrNull { Camera2CameraInfo.from(it).cameraId == sensor.deviceId }
+        val requestedId = sensor.deviceId?.let { CameraDeviceId.parse(it).logicalId }
+        val camera = cameras.firstOrNull { Camera2CameraInfo.from(it).cameraId == requestedId }
             ?: cameras.minByOrNull { Math.abs(it.intrinsicZoomRatio - 1f) }
             ?: return if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
         val id = Camera2CameraInfo.from(camera).cameraId
@@ -290,7 +303,8 @@ data class CameraXState(
     }
 
     /**
-     * The cameras of one side as sensors, for getSensors. The uid is the Camera2 id and the type
+     * The cameras of one side as sensors, for getSensors. The uid is the Camera2 id (a telephoto
+     * inside the logical wide camera gets "<logical id>:<physical id>", see [CameraDeviceId]) and the type
      * follows the intrinsic zoom ratio: the lowest ratio below 0.9 is the ultra-wide, the ratio
      * closest to 1.0 the wide, the lowest ratio above 1.1 the telephoto. The front side lists only
      * its wide camera.
@@ -321,12 +335,15 @@ data class CameraXState(
         val inner = physicalLenses(wide)
         val innerUltraWide = if (ultraWide == null) inner.filter { it.zoomRatio < 0.9 }.minByOrNull { it.zoomRatio } else null
         val innerTelephoto = if (telephoto == null) inner.filter { it.zoomRatio > 1.1 }.minByOrNull { it.zoomRatio } else null
+        val wideId = Camera2CameraInfo.from(wide).cameraId
         fun inside(lens: PhysicalLens, type: PigeonSensorType) = PigeonSensorTypeDevice(
             sensorType = type,
-            name = "camera ${Camera2CameraInfo.from(wide).cameraId} (physical ${lens.id})",
+            name = "camera $wideId (physical ${lens.id})",
             iso = 0.0,
             flashAvailable = wide.hasFlashUnit(),
-            uid = Camera2CameraInfo.from(wide).cameraId,
+            // The telephoto is bound on its own, as its physical camera: a phone's camera HAL may
+            // keep a third-party app on a crop of the wide sensor however far it zooms.
+            uid = if (type == PigeonSensorType.TELEPHOTO) CameraDeviceId(wideId, lens.id).toString() else wideId,
             intrinsicZoomRatio = lens.zoomRatio,
         )
         return listOfNotNull(
@@ -429,7 +446,10 @@ data class CameraXState(
             .build()
     }
 
-    private fun buildVideoCapture(videoOptions: AndroidVideoOptions?): VideoCapture<Recorder> {
+    private fun buildVideoCapture(
+        videoOptions: AndroidVideoOptions?,
+        physicalId: String? = null,
+    ): VideoCapture<Recorder> {
         val recorderBuilder = Recorder.Builder()
         // Aspect ratio is handled by the setViewPort on the UseCaseGroup
         if (videoRecordingQuality != null) {
@@ -457,6 +477,7 @@ data class CameraXState(
         val recorder = recorderBuilder.build()
         return VideoCapture.Builder<Recorder>(recorder)
             .setMirrorMode(if (mirrorFrontCamera) MirrorMode.MIRROR_MODE_ON_FRONT_ONLY else MirrorMode.MIRROR_MODE_OFF)
+            .onPhysicalCamera(physicalId)
             .build()
     }
 

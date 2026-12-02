@@ -22,3 +22,20 @@ internal fun distinctLenses(lenses: List<PhysicalLens>, referenceFocalLength: Fl
 }
 
 private const val FOCAL_LENGTH_TOLERANCE_MM = 0.05f
+
+/**
+ * A sensor deviceId: a Camera2 camera id, or "<logical id>:<physical id>" for a physical camera
+ * bound on its own inside a logical multi-camera.
+ */
+internal data class CameraDeviceId(val logicalId: String, val physicalId: String? = null) {
+    override fun toString() = if (physicalId == null) logicalId else "$logicalId$SEPARATOR$physicalId"
+
+    companion object {
+        fun parse(deviceId: String): CameraDeviceId {
+            val parts = deviceId.split(SEPARATOR, limit = 2)
+            return CameraDeviceId(parts[0], parts.getOrNull(1)?.takeIf { it.isNotEmpty() })
+        }
+    }
+}
+
+private const val SEPARATOR = ":"
