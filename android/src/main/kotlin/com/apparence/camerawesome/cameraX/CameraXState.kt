@@ -319,15 +319,15 @@ data class CameraXState(
         val telephoto = cameras.filter { it.intrinsicZoomRatio > 1.1f }.minByOrNull { it.intrinsicZoomRatio }
         // Lenses a phone keeps inside its logical wide camera, for the types no camera of their own covers.
         val inner = physicalLenses(wide)
-        val innerUltraWide = if (ultraWide == null) inner.filter { it.second < 0.9 }.minByOrNull { it.second } else null
-        val innerTelephoto = if (telephoto == null) inner.filter { it.second > 1.1 }.minByOrNull { it.second } else null
-        fun inside(lens: Pair<String, Double>, type: PigeonSensorType) = PigeonSensorTypeDevice(
+        val innerUltraWide = if (ultraWide == null) inner.filter { it.zoomRatio < 0.9 }.minByOrNull { it.zoomRatio } else null
+        val innerTelephoto = if (telephoto == null) inner.filter { it.zoomRatio > 1.1 }.minByOrNull { it.zoomRatio } else null
+        fun inside(lens: PhysicalLens, type: PigeonSensorType) = PigeonSensorTypeDevice(
             sensorType = type,
-            name = "camera ${Camera2CameraInfo.from(wide).cameraId} (physical ${lens.first})",
+            name = "camera ${Camera2CameraInfo.from(wide).cameraId} (physical ${lens.id})",
             iso = 0.0,
             flashAvailable = wide.hasFlashUnit(),
             uid = Camera2CameraInfo.from(wide).cameraId,
-            intrinsicZoomRatio = lens.second,
+            intrinsicZoomRatio = lens.zoomRatio,
         )
         return listOfNotNull(
             ultraWide?.let { device(it, PigeonSensorType.ULTRAWIDEANGLE) }
@@ -342,27 +342,34 @@ data class CameraXState(
      * The lenses inside a logical multi-camera: each physical camera's id and its zoom ratio
      * relative to the logical camera's own lens, from focal length over sensor width. A phone
      * that keeps its ultra-wide or telephoto only inside the logical camera lists them here and
-     * nowhere else. Empty below Android 9, when the camera has no physical cameras, or when a
-     * lens's characteristics can't be read.
+     * nowhere else. Crop and binning modes of a sensor are left out (see [distinctLenses]). Empty
+     * below Android 9, when the camera has no physical cameras, or when a lens's characteristics
+     * can't be read.
      */
     @SuppressLint("RestrictedApi", "UnsafeOptInUsageError")
-    private fun physicalLenses(info: CameraInfo): List<Pair<String, Double>> {
+    private fun physicalLenses(info: CameraInfo): List<PhysicalLens> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
             return emptyList()
         }
         return try {
             val camera2 = Camera2CameraInfo.from(info)
+            fun focal(c: CameraCharacteristics) =
+                c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
             fun opticalWidth(c: CameraCharacteristics): Double? {
-                val focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
+                val focal = focal(c)
                 val width = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.width
                 return if (focal != null && width != null && width > 0f) (focal / width).toDouble() else null
             }
             val characteristics = camera2.cameraCharacteristicsMap
-            val reference = characteristics[camera2.cameraId]?.let { opticalWidth(it) } ?: return emptyList()
-            val physicalIds = characteristics[camera2.cameraId]?.physicalCameraIds ?: return emptyList()
-            physicalIds.mapNotNull { id ->
-                characteristics[id]?.let { opticalWidth(it) }?.let { id to it / reference }
+            val logical = characteristics[camera2.cameraId] ?: return emptyList()
+            val reference = opticalWidth(logical) ?: return emptyList()
+            val referenceFocal = focal(logical) ?: return emptyList()
+            val lenses = logical.physicalCameraIds.mapNotNull { id ->
+                val c = characteristics[id] ?: return@mapNotNull null
+                val focal = focal(c) ?: return@mapNotNull null
+                opticalWidth(c)?.let { PhysicalLens(id, focal, it / reference) }
             }
+            distinctLenses(lenses, referenceFocal)
         } catch (e: Exception) {
             Log.w(CamerawesomePlugin.TAG, "Could not read the physical cameras: ${e.message}")
             emptyList()
